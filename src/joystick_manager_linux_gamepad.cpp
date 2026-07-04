@@ -1,5 +1,7 @@
 #include "joystick_manager_linux_gamepad.h"
 
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <gamepad/joystick_manager_factory.h>
 #include <gamepad/joystick.h>
@@ -132,11 +134,19 @@ void LinuxGamepadJoystickManager::warnOnMissingGamePadMapping(gamepad::Gamepad* 
 }
 
 void LinuxGamepadJoystickManager::onGamepadButton(gamepad::Gamepad* gp, gamepad::GamepadButton btn, bool state) {
+    const char* trace = std::getenv("GAMEWINDOW_GAMEPAD_TRACE");
+    if (trace && strcmp(trace, "0") != 0)
+        fprintf(stderr, "GAMEPAD_MAPPED button=%d state=%d focused=%d\n",
+                (int)btn, state, focusedWindow != nullptr);
     if (focusedWindow != nullptr)
         focusedWindow->onGamepadButton(gp->getIndex(), mapButtonId(btn), state);
 }
 
 void LinuxGamepadJoystickManager::onGamepadAxis(gamepad::Gamepad* gp, gamepad::GamepadAxis axis, float value) {
+    const char* trace = std::getenv("GAMEWINDOW_GAMEPAD_TRACE");
+    if (trace && strcmp(trace, "0") != 0 && (value > 0.2f || value < -0.2f))
+        fprintf(stderr, "GAMEPAD_MAPPED axis=%d value=%f focused=%d\n",
+                (int)axis, value, focusedWindow != nullptr);
     if (focusedWindow != nullptr)
         focusedWindow->onGamepadAxis(gp->getIndex(), mapAxisId(axis), value);
 }

@@ -3,6 +3,10 @@
 #include <game_window_manager.h>
 
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
+#include <cstdint>
+#include <dlfcn.h>
 #include <sstream>
 #include <eglut.h>
 #define XK_MISCELLANY
@@ -62,6 +66,46 @@ void EGLUTWindow::setIcon(std::string const &iconPath) {
 }
 
 void EGLUTWindow::makeCurrent(bool active) {
+    if (std::getenv("GAMEWINDOW_EGLUT_CRUSTY_CONTEXT")) {
+        // Crusty's public eglMakeCurrent is intentionally a success-returning
+        // stub for application callers. Transfer its real SDL context using
+        // the private handle slots from Westonpack 0.2.7.1's aarch64 crusty
+        // X11-EGL build.
+        using MakeCurrent = int (*)(void *, void *);
+        using GetError = const char *(*)();
+        static auto makeBackendCurrent = reinterpret_cast<MakeCurrent>(
+            dlsym(RTLD_DEFAULT, "_SDL_GL_MakeCurrent"));
+        static auto getBackendError = reinterpret_cast<GetError>(
+            dlsym(RTLD_DEFAULT, "_SDL_GetError"));
+
+        Dl_info info{};
+        if (!makeBackendCurrent ||
+            !dladdr(reinterpret_cast<void *>(makeBackendCurrent), &info) ||
+            !info.dli_fbase) {
+            fprintf(stderr, "EGLUT crusty context bridge is unavailable\n");
+            return;
+        }
+
+        constexpr uintptr_t SDL_WINDOW_SLOT = 0x1e978;
+        constexpr uintptr_t SDL_CONTEXT_SLOT = 0x1e980;
+        auto base = reinterpret_cast<uintptr_t>(info.dli_fbase);
+        auto windowSlot = reinterpret_cast<void **>(base + SDL_WINDOW_SLOT);
+        auto contextSlot = reinterpret_cast<void **>(base + SDL_CONTEXT_SLOT);
+        void *window = *windowSlot;
+        void *context = active ? *contextSlot : nullptr;
+
+        if (!window || (active && !context)) {
+            fprintf(stderr, "EGLUT crusty context handles are unavailable\n");
+            return;
+        }
+
+        int result = makeBackendCurrent(window, context);
+        if (result != 0)
+            fprintf(stderr, "EGLUT crusty context bridge failed: %d (%s)\n",
+                    result, getBackendError ? getBackendError() : "unknown SDL error");
+        return;
+    }
+
 #ifdef GAMEWINDOW_X11_LOCK
     std::lock_guard<std::recursive_mutex> lock(x11_sync);
 #endif
@@ -75,6 +119,8 @@ void EGLUTWindow::show() {
     eglutShowWindow();
     currentWindow = this;
     addWindowToGamepadManager();
+    if (std::getenv("GAMEWINDOW_EGLUT_FORCE_FOCUS"))
+        LinuxGamepadJoystickManager::instance.onWindowFocused(this, true);
 }
 
 void EGLUTWindow::close() {
@@ -141,6 +187,8 @@ void EGLUTWindow::setSwapInterval(int interval) {
 void EGLUTWindow::_eglutIdleFunc() {
     if (currentWindow == nullptr)
         return;
+    if (std::getenv("GAMEWINDOW_EGLUT_FORCE_FOCUS"))
+        LinuxGamepadJoystickManager::instance.onWindowFocused(currentWindow, true);
     currentWindow->updateGamepad();
     eglutPostRedisplay();
 }
