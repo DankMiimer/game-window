@@ -66,7 +66,8 @@ void EGLUTWindow::setIcon(std::string const &iconPath) {
 }
 
 void EGLUTWindow::makeCurrent(bool active) {
-    if (std::getenv("GAMEWINDOW_EGLUT_CRUSTY_CONTEXT")) {
+    const char* crustyBridgeEnv = std::getenv("GAMEWINDOW_EGLUT_CRUSTY_CONTEXT");
+    if (crustyBridgeEnv && *crustyBridgeEnv && strcmp(crustyBridgeEnv, "0") != 0) {
         // Crusty's public eglMakeCurrent is intentionally a success-returning
         // stub for application callers. Transfer its real SDL context using
         // the private handle slots from Westonpack 0.2.7.1's aarch64 crusty
@@ -79,12 +80,19 @@ void EGLUTWindow::makeCurrent(bool active) {
             dlsym(RTLD_DEFAULT, "_SDL_GetError"));
 
         Dl_info info{};
-        if (!makeBackendCurrent ||
-            !dladdr(reinterpret_cast<void *>(makeBackendCurrent), &info) ||
-            !info.dli_fbase) {
-            fprintf(stderr, "EGLUT crusty context bridge is unavailable\n");
-            return;
-        }
+        bool crustyPresent = makeBackendCurrent &&
+            dladdr(reinterpret_cast<void *>(makeBackendCurrent), &info) &&
+            info.dli_fbase;
+        if (!crustyPresent) {
+            // No crusty in this process (e.g. Mesa/Panfrost device where
+            // westonwrap bypasses the shim) -> use the native EGL path.
+            static bool warned = false;
+            if (!warned) {
+                fprintf(stderr, "EGLUT crusty context bridge unavailable; "
+                                "using native EGL context path\n");
+                warned = true;
+            }
+        } else {
 
         constexpr uintptr_t SDL_WINDOW_SLOT = 0x1e978;
         constexpr uintptr_t SDL_CONTEXT_SLOT = 0x1e980;
@@ -104,6 +112,7 @@ void EGLUTWindow::makeCurrent(bool active) {
             fprintf(stderr, "EGLUT crusty context bridge failed: %d (%s)\n",
                     result, getBackendError ? getBackendError() : "unknown SDL error");
         return;
+        }
     }
 
 #ifdef GAMEWINDOW_X11_LOCK
